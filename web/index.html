@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>대시보드</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="대시보드">
+<meta name="format-detection" content="telephone=no,date=no,address=no">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="night">
+<main id="app">
+  <section id="page-home" class="page">
+    <div class="top">
+      <div class="now">
+        <div class="clock"><span id="ampm" class="ampm"></span><span id="time"></span></div>
+        <div id="date" class="date"></div>
+        <div id="date-sub" class="sub"></div>
+      </div>
+      <div class="wx">
+        <div class="wx-main"><span id="wx-icon"></span><span id="wx-temp" class="temp">-</span></div>
+        <div id="wx-text" class="wx-text"></div>
+        <div id="wx-sub" class="sub"></div>
+      </div>
+    </div>
+    <div id="curve" class="curve"></div>
+    <div class="bottom">
+      <div id="days" class="days"></div>
+      <dl id="facts" class="facts"></dl>
+    </div>
+  </section>
+
+  <section id="page-cal" class="page" hidden>
+    <div class="cal">
+      <header>
+        <h1 id="cal-title"></h1>
+        <button id="cal-prev" aria-label="이전 달"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button id="cal-today" class="text">오늘</button>
+        <button id="cal-next" aria-label="다음 달"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+      </header>
+      <div class="dow"><span class="red">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="blue">토</span></div>
+      <div id="cal-grid" class="grid"></div>
+    </div>
+    <aside>
+      <div>
+        <div id="side-time" class="side-time"></div>
+        <div id="side-date" class="sub"></div>
+        <div id="side-wx" class="side-wx"></div>
+      </div>
+      <div>
+        <h2>다가오는 휴일</h2>
+        <ul id="upcoming"></ul>
+      </div>
+    </aside>
+  </section>
+
+  <section id="page-map" class="page" hidden>
+    <div id="map"></div>
+    <aside>
+      <div id="pick"></div>
+      <button id="pick-save" class="primary" hidden>이 지역으로 바꾸기</button>
+    </aside>
+  </section>
+</main>
+<nav>
+  <button data-page="home">홈</button>
+  <button data-page="cal">달력</button>
+  <button data-page="map">지역</button>
+  <span id="status"></span>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>
