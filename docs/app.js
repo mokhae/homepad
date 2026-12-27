@@ -3,13 +3,14 @@
   'use strict';
 
   var DOW = ['일', '월', '화', '수', '목', '금', '토'];
-  var settings = { clock24h: false, place: '', placeId: '', utcOffset: null };
-  var loadedVersion = '';
+  var Data = window.Data;
+  var config = { clock24h: false, extraHolidays: [] };
+  var place = null;       // 표시하는 지역. 지도에서 고른 값은 이 기기에만 저장된다
   var calendar = { holidays: {}, lunar: [] };
   var weather = null;
   var view = null;        // 달력에서 보고 있는 달의 1일
   var lastMinute = '';
-  var lastTouch = 0;
+  var lastTouch = 0, lastTry = 0, version = '';
 
   function $(id) { return document.getElementById(id); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -24,7 +25,7 @@
     var d = new Date();
     return has(offset) ? new Date(d.getTime() + (offset + d.getTimezoneOffset() * 60) * 1000) : d;
   }
-  function placeNow() { return localTime(settings.utcOffset); }
+  function placeNow() { return localTime(place && place.utcOffset); }
   function has(v) { return v !== null && v !== undefined; }
   function round(v) { return has(v) ? String(Math.round(v) + 0) : '-'; }
   function deg(v) { return has(v) ? round(v) + '°' : '-'; }
@@ -32,12 +33,10 @@
     return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
   }
 
-  /* ---------- 서버 통신 ---------- */
-  function getJSON(url, ok, fail) { request('GET', url, null, ok, fail); }
-  function request(method, url, body, ok, fail) {
+  /* ---------- 통신과 저장 ---------- */
+  function getJSON(url, ok, fail) {
     var x = new XMLHttpRequest();
-    x.open(method, url);
-    if (body) { x.setRequestHeader('Content-Type', 'application/json'); }
+    x.open('GET', url);
     x.timeout = 30000;
     x.onload = function () {
       var data = null;
@@ -45,10 +44,10 @@
       if (data) { ok(data); } else if (fail) { fail(); }
     };
     x.onerror = x.ontimeout = function () { if (fail) { fail(); } };
-    x.send(body ? JSON.stringify(body) : null);
+    x.send();
   }
-  function remember(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* 저장 공간 없음 */ } }
-  function recall(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } }
+  function remember(key, v) { try { localStorage.setItem('homepad.' + key, JSON.stringify(v)); } catch (e) { /* 저장 공간 없음 */ } }
+  function recall(key) { try { return JSON.parse(localStorage.getItem('homepad.' + key)); } catch (e) { return null; } }
 
   /* ---------- 날씨 표현 ---------- */
   function describe(code, isDay) { // WMO 날씨 코드 → [설명, 아이콘]
@@ -96,12 +95,12 @@
   }
 
   function clockText(h, m) {
-    if (settings.clock24h) { return ['', pad(h) + ':' + pad(m)]; }
+    if (config.clock24h) { return ['', pad(h) + ':' + pad(m)]; }
     return [h < 12 ? '오전' : '오후', (h % 12 || 12) + ':' + pad(m)];
   }
   function hourLabel(h) {
-    if (!settings.clock24h && h % 12 === 0) { return h ? '정오' : '자정'; }
-    return settings.clock24h ? h + '시' : (h < 12 ? '오전 ' : '오후 ') + (h % 12) + '시';
+    if (!config.clock24h && h % 12 === 0) { return h ? '정오' : '자정'; }
+    return config.clock24h ? h + '시' : (h < 12 ? '오전 ' : '오후 ') + (h % 12) + '시';
   }
 
   /* ---------- 달력 계산 ---------- */
@@ -186,7 +185,7 @@
     $('cal-grid').innerHTML = html;
   }
 
-  // 받아 둔 예보에서 지금 시각 이후만 남긴다. 서버가 끊겨도 지난 시각을 보여 주지 않는다.
+  // 받아 둔 예보에서 지금 시각 이후만 남긴다. 인터넷이 끊겨도 지난 시각을 보여 주지 않는다.
   function hoursFrom(now) {
     var key = iso(now) + 'T' + pad(now.getHours()) + ':00';
     return weather.hours.filter(function (h) { return h.time >= key && has(h.temp); });
@@ -272,11 +271,11 @@
   }
 
   function drawStatus() {
-    var s = settings.place;
-    if (has(settings.utcOffset) && settings.utcOffset !== 9 * 3600) { s += ' 현지 시각'; }
+    var s = place ? place.name : '';
+    if (place && has(place.utcOffset) && place.utcOffset !== 9 * 3600) { s += ' 현지 시각'; }
     if (weather) {
-      var age = Math.floor((Date.now() - new Date(weather.fetchedAt).getTime()) / 60000);
-      s += weather.demo ? ' · 예시 날씨입니다' : ' · Open-Meteo';
+      var age = Math.floor((Date.now() - weather.fetchedAt) / 60000);
+      s += ' · Open-Meteo';
       if (age >= 30) { s += ' · 날씨 갱신이 ' + (age < 120 ? age + '분' : Math.floor(age / 60) + '시간') + '째 멈춰 있어요'; }
     }
     $('status').textContent = s;
@@ -332,6 +331,7 @@
   var map = null, marker = null, picked = null, pickState = '';
 
   function openMap() {
+    if (!place) { return; }
     if (window.L) { startMap(); return; }
     pickState = 'loading'; drawPick();
     var css = document.createElement('link'), js = document.createElement('script');
@@ -342,7 +342,7 @@
     document.head.appendChild(css); document.head.appendChild(js);
   }
   function startMap() {
-    var L = window.L, here = has(settings.lat) ? [settings.lat, settings.lon] : [37.24, 127.18];
+    var L = window.L, here = [place.lat, place.lon];
     if (!map) {
       map = L.map('map', { minZoom: 2, maxZoom: 14, worldCopyJump: true, maxBounds: [[-85, -Infinity], [85, Infinity]] });
       map.attributionControl.setPrefix(false);
@@ -361,11 +361,15 @@
     marker.setLatLng(p);
     picked = null; pickState = 'locating'; drawPick();
     var mine = pick.seq = (pick.seq || 0) + 1; // 연달아 누르면 마지막 응답만 쓴다
-    getJSON('/api/locate?lat=' + p.lat.toFixed(4) + '&lon=' + p.lng.toFixed(4), function (l) {
-      if (mine === pick.seq) { picked = l; pickState = ''; drawPick(); }
-    }, function () {
-      if (mine === pick.seq) { pickState = 'error'; drawPick(); }
-    });
+    var spot = { lat: +p.lat.toFixed(4), lon: +p.lng.toFixed(4) };
+    function done(state, value) { if (mine === pick.seq) { picked = value; pickState = state; drawPick(); } }
+    getJSON(Data.spotURL(spot), function (f) {
+      function finish(r) {
+        var n = Data.placeName(r, spot);
+        done('', { name: n[0], region: n[1], lat: spot.lat, lon: spot.lon, utcOffset: f.utc_offset_seconds, temp: f.current && f.current.temperature_2m });
+      }
+      getJSON(Data.nameURL(spot), finish, function () { finish(null); });
+    }, function () { done('error', null); });
   }
   function drawPick() {
     if ($('page-map').hidden) { return; }
@@ -376,71 +380,113 @@
     } else if (pickState === 'loading') { html = '<p>지도를 여는 중</p>'; }
     else if (pickState === 'locating') { html = '<p>지역을 확인하는 중</p>'; }
     else if (pickState === 'error') { html = '<p>지역 정보를 가져오지 못했어요. 인터넷 연결을 확인하고 지도를 다시 눌러 주세요.</p>'; }
-    else if (pickState === 'savefail') { html = '<p>지역을 저장하지 못했어요. PC의 config.json을 확인해 주세요.</p>'; }
-    else { html = '<h2>' + esc(settings.place) + '</h2><div class="sub">지금 표시하는 지역</div><p>지도를 누르면 그곳의 날씨와 시각으로 바꿀 수 있어요.</p>'; }
+    else { html = '<h2>' + esc(place ? place.name : '') + '</h2><div class="sub">지금 표시하는 지역</div><p>지도를 누르면 그곳의 날씨와 시각으로 바꿀 수 있어요.</p>'; }
     $('pick').innerHTML = html;
     $('pick-save').hidden = !picked;
   }
   $('pick-save').addEventListener('click', function () {
-    var b = $('pick-save');
-    if (!picked || b.disabled) { return; }
-    b.disabled = true;
-    request('POST', '/api/place', picked, function () {
-      b.disabled = false; picked = null;
-      loadSettings(); show('home');
-    }, function () { b.disabled = false; picked = null; pickState = 'savefail'; drawPick(); });
+    if (!picked) { return; }
+    place = { name: picked.name, lat: picked.lat, lon: picked.lon, utcOffset: picked.utcOffset };
+    remember('place', place);
+    picked = null;
+    pick.seq++;
+    clearWeather();
+    show('home');
+    loadWeather();
   });
 
   /* ---------- 주기 작업 ---------- */
-  function loadWeather() {
-    getJSON('/api/weather', function (w) {
-      if (settings.placeId && w.placeId !== settings.placeId) { loadSettings(); return; } // 다른 기기에서 지역을 바꿨다
-      weather = w; remember('weather', w); drawAll();
-    }, function () {
-      if (!weather) { $('wx-text').textContent = '날씨를 가져오지 못했어요'; }
-      drawStatus();
-    });
-  }
   function clearWeather() {
     weather = null;
     ['wx-icon', 'wx-sub', 'side-wx', 'days', 'facts', 'curve'].forEach(function (id) { $(id).innerHTML = ''; });
     $('wx-temp').textContent = '-';
   }
-  function loadSettings() {
-    getJSON('/api/settings', function (s) {
-      if (loadedVersion && loadedVersion !== s.version) { location.reload(); return; }
-      var first = !loadedVersion;
-      loadedVersion = s.version;
-      settings = s;
-      remember('settings', s);
-      if (weather && weather.placeId !== s.placeId) { clearWeather(); }
+  function loadWeather() {
+    if (!place) { return; }
+    var p = place;
+    lastTry = Date.now();
+    getJSON(Data.forecastURL(p), function (f) {
+      var w = Data.weather(f, p, Date.now());
+      if (p !== place) { return; } // 기다리는 사이 지역을 바꿨다
+      if (!w) { weatherFailed(); return; }
+      // 미세먼지는 별도 서비스라, 실패해도 나머지 날씨는 보여 준다.
+      if (weather) { w.pm10 = weather.pm10; w.pm25 = weather.pm25; }
+      useWeather(w);
+      getJSON(Data.airURL(p), function (a) {
+        if (p !== place || !a.current) { return; }
+        w.pm10 = a.current.pm10; w.pm25 = a.current.pm2_5;
+        useWeather(w);
+      }, function () { if (p === place) { w.pm10 = w.pm25 = null; useWeather(w); } });
+    }, function () { if (p === place) { weatherFailed(); } });
+  }
+  function useWeather(w) {
+    weather = w;
+    place.utcOffset = w.utcOffset; // 서머타임이 바뀌면 여기서 따라간다
+    remember('weather', w);
+    drawAll();
+  }
+  function weatherFailed() {
+    if (!weather) { $('wx-text').textContent = '날씨를 가져오지 못했어요'; }
+    drawStatus();
+  }
+
+  // 달력과 기본 설정. 고른 지역이 없으면 config.json의 지역을 쓴다.
+  function loadFiles() {
+    getJSON('config.json', function (c) {
+      config = c;
+      remember('config', c);
+      if (!recall('place') && c.place && (!place || Data.placeId(place) !== Data.placeId(c.place))) {
+        place = c.place;
+        clearWeather();
+        loadWeather();
+      }
+      getJSON('calendar.json', function (cal) {
+        (c.extraHolidays || []).forEach(function (h) { cal.holidays[h.date] = (cal.holidays[h.date] || []).concat(h.name); });
+        calendar = cal;
+        remember('calendar', cal);
+        drawAll();
+      });
       drawAll();
-      if (first || !weather) { loadWeather(); }
-    }, function () { if (!weather) { loadWeather(); } });
+    });
   }
-  function loadCalendar() {
-    getJSON('/api/calendar', function (c) { calendar = c; remember('calendar', c); drawAll(); });
+  // 새 버전이 올라오면 스스로 새로고침한다. GitHub Pages는 배포할 때마다 Last-Modified가 바뀐다.
+  function checkVersion() {
+    var x = new XMLHttpRequest();
+    x.open('GET', 'index.html');
+    x.onload = function () {
+      var v = x.status === 200 && x.getResponseHeader('Last-Modified');
+      if (!v) { return; }
+      if (version && version !== v) { location.reload(); }
+      version = v;
+    };
+    x.send();
   }
+
   function tick() {
     var now = placeNow(), minute = iso(now) + now.getHours() + ':' + now.getMinutes();
     if (minute === lastMinute) { return; }
     lastMinute = minute;
-    if (view && Date.now() - lastTouch > 180000) { view = null; } // 3분 동안 만지지 않으면 이번 달로
-    if (!$('page-map').hidden && Date.now() - lastTouch > 180000) { show('home'); return; }
-    drawAll();
+    var idle = Date.now() - lastTouch > 180000; // 3분 동안 만지지 않으면 이번 달로, 지도는 홈으로
+    if (idle) { view = null; }
+    // 날씨는 10분마다, 실패했으면 2분마다 다시 받는다.
+    var age = weather ? Date.now() - weather.fetchedAt : Infinity;
+    if (age > 10 * 60000 && Date.now() - lastTry > 2 * 60000) { loadWeather(); }
+    if (idle && !$('page-map').hidden) { show('home'); } else { drawAll(); }
   }
 
+  config = recall('config') || config;
   calendar = recall('calendar') || calendar;
-  settings = recall('settings') || settings;
+  place = recall('place') || config.place || null;
   weather = recall('weather');
+  if (weather && (!place || weather.placeId !== Data.placeId(place))) { weather = null; }
   show(recall('page') === 'cal' ? 'cal' : 'home');
-  loadSettings(); loadCalendar();
+  loadFiles(); loadWeather(); checkVersion();
   setInterval(tick, 1000);
-  setInterval(loadWeather, 5 * 60000);
-  setInterval(loadSettings, 5 * 60000);
-  setInterval(loadCalendar, 6 * 3600000);
+  setInterval(checkVersion, 30 * 60000);
+  setInterval(loadFiles, 6 * 3600000);
   window.addEventListener('resize', drawAll);
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { drawAll(); loadSettings(); if (weather) { loadWeather(); } }
+    if (!document.hidden) { lastMinute = ''; tick(); checkVersion(); }
   });
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () { /* 없어도 동작한다 */ }); }
 })();

@@ -1,0 +1,5 @@
+{
+  "place": { "name": "용인", "lat": 37.2411, "lon": 127.1776, "utcOffset": 32400 },
+  "clock24h": false,
+  "extraHolidays": []
+}
